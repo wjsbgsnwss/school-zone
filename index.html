@@ -101,6 +101,7 @@
   <div id="info">
     <div><span class="dot" id="btDot"></span>Device: <b id="btText">not connected</b></div>
     <div><span class="dot" id="gpsDot"></span>Phone GPS: <b id="gpsText">off</b></div>
+    <div>Device using: <b id="srcText">–</b></div>
     <div>Device clock: <b id="clockText">–</b></div>
     <div>Last update: <b id="ageText">–</b></div>
   </div>
@@ -253,7 +254,7 @@ async function onStatus(dv) {
   const prev = cur.state;
   cur = { state: s, limit, dist: dist === 0x7fff ? null : dist, flags };
   $("clockText").textContent = flags & 1 ? (flags & 2 ? "school day" : "no school today") : "not set";
-  if (!sim && connected && s !== NO_FIX && !(flags & 4) && lastFixMs) msg("Device isn't using the phone's GPS (accuracy too low?).");
+  $("srcText").textContent = s === NO_FIX ? "no fix yet" : (flags & 4 ? "phone" : "GPS module");
   if (prev !== s && prev !== -1) announce(prev, s, limit);
   render();
 }
@@ -344,7 +345,11 @@ async function sendFix(pos, simTime) {
   b.setUint32(15, Math.floor(ms / 1000), true);
   b.setUint8(19, Math.floor((ms % 1000) / 10));
   writing = true;
-  try { await fixChar.writeValueWithoutResponse(b.buffer); } catch (e) { /* link dropping; reconnect handles it */ }
+  try {
+    // Some iPhone Web-Bluetooth browsers (Bluefy) lack writeValueWithoutResponse: use writeValue.
+    if (fixChar.writeValueWithoutResponse) await fixChar.writeValueWithoutResponse(b.buffer);
+    else await fixChar.writeValue(b.buffer);
+  } catch (e) { /* link dropping; reconnect handles it */ }
   finally { writing = false; }
 }
 
@@ -470,7 +475,9 @@ if (new URLSearchParams(location.search).has("demo")) {
   };
   step(); setInterval(step, 4000);
 }
-if (!navigator.bluetooth) msg("Bluetooth isn't available here. Open this page in Chrome on Android, from an https:// address.");
+if (!navigator.bluetooth) msg(/iPhone|iPad/.test(navigator.userAgent)
+  ? "Safari can't use Bluetooth. On iPhone, open this page in the Bluefy browser (App Store)."
+  : "Bluetooth isn't available here. Open this page in Chrome on Android, from an https:// address.");
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 </body>

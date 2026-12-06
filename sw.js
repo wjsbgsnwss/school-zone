@@ -1,5 +1,5 @@
 // Offline cache: after the first visit the page loads without internet (in the car).
-const CACHE = "school-zone-v1";
+const CACHE = "school-zone-v3";
 const FILES = ["./", "index.html", "manifest.webmanifest", "icon.svg"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(
@@ -7,6 +7,7 @@ self.addEventListener("activate", (e) => e.waitUntil(
 // Network first (so updates arrive when online), cache when offline.
 self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
+  if (new URL(e.request.url).origin !== self.location.origin) return;  // street lookups etc.: network only
   e.respondWith(fetch(e.request).then((r) => {
     const copy = r.clone();
     caches.open(CACHE).then((c) => c.put(e.request, copy));
