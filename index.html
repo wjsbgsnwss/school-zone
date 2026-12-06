@@ -148,6 +148,7 @@ function say(text, urgent = false) {
 
 // ---- announcements on state changes
 let lastApproachSaid = 0, overspeedTimer = null, lostTimer = null, lostSaid = false;
+let hadDeviceFix = false, noFixSinceMs = 0;
 function announce(prev, s, limit) {
   const now = Date.now();
   if (s === APPROACH && prev !== APPROACH && prev !== IN_ZONE && prev !== OVERSPEED) {
@@ -177,7 +178,7 @@ function render() {
   let sub = "";
   if (!connected) sub = wantConnected ? "Reconnecting to device…" : "Tap Connect to start";
   else if (s === APPROACH && cur.dist != null) sub = `${Math.max(0, cur.dist)} m ahead`;
-  else if (s === NO_FIX) sub = lastFixMs ? "Phone GPS not accurate enough yet" : "Allow location and go outside";
+  else if (s === NO_FIX) sub = "Device is searching for satellites…";
   $("sub").textContent = sub;
   // Street (online lookup); N/A when offline or not found.
   $("street").hidden = !connected;
@@ -195,8 +196,11 @@ setInterval(() => {   // freshness indicators
   const fixAge = lastFixMs ? (Date.now() - lastFixMs) / 1000 : null;
   if (gpsWatch !== null) {
     if (fixAge == null || fixAge > 5) { setDot("gpsDot", "wait"); $("gpsText").textContent = "searching…"; }
-    if (fixAge != null && fixAge > 10 && !lostSaid && connected) { say("GPS signal lost."); lostSaid = true; }
   }
+  // Spoken only when the DEVICE loses its fix (GPS module, or phone backup) for over 5 s after having one.
+  if (connected && cur.state === NO_FIX) {
+    if (hadDeviceFix && !lostSaid && Date.now() - noFixSinceMs > 5000) { say("GPS signal lost."); lostSaid = true; }
+  } else if (connected && cur.state > NO_FIX) { hadDeviceFix = true; lostSaid = false; noFixSinceMs = Date.now(); }
 }, 1000);
 
 // ---- Bluetooth
@@ -322,7 +326,7 @@ function onPos(p) {
     if ((pos.speed == null || isNaN(pos.speed)) && dt > 0.5) pos.speed = d / dt;
     if ((pos.heading == null || isNaN(pos.heading)) && d > 3) pos.heading = bearing(prevPos, pos);
   }
-  prevPos = pos; lastPos = pos; lastFixMs = Date.now(); lostSaid = false;
+  prevPos = pos; lastPos = pos; lastFixMs = Date.now();
   phoneKmh = pos.speed == null || isNaN(pos.speed) ? null : pos.speed * 3.6;
   setDot("gpsDot", pos.acc <= 12 ? "ok" : "wait");
   $("gpsText").textContent = `±${Math.round(pos.acc)} m`;
