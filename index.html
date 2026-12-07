@@ -102,6 +102,7 @@
     <div><span class="dot" id="btDot"></span>Device: <b id="btText">not connected</b></div>
     <div><span class="dot" id="gpsDot"></span>Phone GPS: <b id="gpsText">off</b></div>
     <div>Device using: <b id="srcText">–</b></div>
+    <div>GPS module: <b id="modText">–</b></div>
     <div>Device clock: <b id="clockText">–</b></div>
     <div>Last update: <b id="ageText">–</b></div>
   </div>
@@ -127,7 +128,8 @@ let device = null, fixChar = null, statusChar = null, nameChar = null;
 let connected = false, wantConnected = false, writing = false;
 let lastStatusMs = 0, nameSeq = -1, zoneName = "";
 let cur = { state: -1, limit: 0, dist: null, flags: 0 };
-let gpsWatch = null, lastPos = null, lastFixMs = 0, phoneKmh = null;
+let gpsWatch = null, lastPos = null, lastFixMs = 0, phoneKmh = null, devKmh = null;
+const demo = new URLSearchParams(location.search).has("demo");
 let muted = store.get("sz_muted", false), dimmed = store.get("sz_dim", false);
 
 // ---- voice
@@ -183,7 +185,9 @@ function render() {
   // Street (online lookup); N/A when offline or not found.
   $("street").hidden = !connected;
   $("streetText").textContent = navigator.onLine && street ? street : "N/A";
-  $("speed").textContent = phoneKmh == null ? "–" : Math.round(phoneKmh);
+  // Speed as the device measures it (its GPS module); the phone's own speed only in ?demo.
+  const kmh = demo ? phoneKmh : connected ? devKmh : null;
+  $("speed").textContent = kmh == null ? "–" : Math.round(kmh);
   $("start").hidden = connected || wantConnected;
 }
 function setDot(id, cls) { $(id).className = "dot " + cls; }
@@ -257,8 +261,20 @@ async function onStatus(dv) {
   }
   const prev = cur.state;
   cur = { state: s, limit, dist: dist === 0x7fff ? null : dist, flags };
-  $("clockText").textContent = flags & 1 ? (flags & 2 ? "school day" : "no school today") : "not set";
-  $("srcText").textContent = s === NO_FIX ? "no fix yet" : (flags & 4 ? "phone" : "GPS module");
+  devKmh = s === NO_FIX ? null : dv.getUint8(6);
+  const day = flags & 1 ? (flags & 2 ? "school day" : "no school that day") : "";
+  if (dv.byteLength >= 16 && flags & 1) {
+    const ep = dv.getUint32(8, true);
+    const d = new Date(ep * 1000).toLocaleString("en-AU", { timeZone: "Australia/Sydney", weekday: "short",
+      day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    $("clockText").textContent = `${d} · ${day}`;
+  } else $("clockText").textContent = flags & 1 ? day : "not set";
+  if (dv.byteLength >= 16) {
+    const sats = dv.getUint8(14), mf = dv.getUint8(15);
+    $("modText").textContent = !(mf & 1) ? "no data (check wiring)" :
+      mf & 2 ? `fix, ${sats} satellites` : `searching, ${sats} satellites${mf & 4 ? " (has time)" : ""}`;
+  }
+  $("srcText").textContent = s === NO_FIX ? "no fix yet" : (flags & 4 ? (sim ? "phone simulator" : "phone") : "GPS module");
   if (prev !== s && prev !== -1) announce(prev, s, limit);
   render();
 }
@@ -340,7 +356,7 @@ async function sendFix(pos, simTime) {
   const b = new DataView(new ArrayBuffer(20));
   // Time: the phone's clock (network-synced) for real GPS, the pretend time for a simulation.
   const ms = Math.floor(simTime ?? nowMs());
-  b.setUint8(0, 1);
+  b.setUint8(0, simTime == null ? 1 : 3);   // 3 = simulated: the device uses it even with its own GPS
   b.setInt32(1, Math.round(pos.lat * 1e7), true);
   b.setInt32(5, Math.round(pos.lon * 1e7), true);
   b.setUint16(9, pos.speed == null || isNaN(pos.speed) ? 0xffff : Math.min(0xfffe, Math.round(pos.speed * 100)), true);
@@ -466,7 +482,7 @@ $("test").addEventListener("click", () => {
 applyPrefs();
 render();
 // ?demo : preview the screens and voice without a device (cycles every 4 s; tap anywhere for sound).
-if (new URLSearchParams(location.search).has("demo")) {
+if (demo) {
   const seq = [[IDLE, 0, null], [APPROACH, 40, 48], [APPROACH, 40, 22], [IN_ZONE, 40, -5], [OVERSPEED, 40, -40], [IN_ZONE, 40, -90], [IDLE, 0, null]];
   let i = 0; connected = true; zoneName = "Demo Public School"; phoneKmh = 38; lastStatusMs = Date.now();
   $("btText").textContent = "demo"; setDot("btDot", "ok");

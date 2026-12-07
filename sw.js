@@ -1,5 +1,5 @@
 // Offline cache: after the first visit the page loads without internet (in the car).
-const CACHE = "school-zone-v4";
+const CACHE = "school-zone-v6";
 const FILES = ["./", "index.html", "manifest.webmanifest", "icon.svg"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(
