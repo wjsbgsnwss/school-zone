@@ -59,6 +59,13 @@
   #info { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 4px 12px; padding: 10px 0 6px;
     color: var(--muted); font-size: .9rem; }
   #info b { color: var(--fg); font-weight: 600; }
+  #info .wide { grid-column: 1 / -1; }
+  #info b.far { color: #ff6b6b; }
+  #posDiff { font-variant-numeric: tabular-nums; }
+  #posDiff.far { color: #ff6b6b; font-weight: 700; }
+  #bar { margin-top: 4px; }
+  #simulation { margin-top: 18px; padding: 12px 0 16px; border-top: 1px solid rgba(255,255,255,.15); }
+  #simulation h2 { margin: 0 0 4px; font-size: .95rem; font-weight: 600; color: var(--muted); }
   .dot { display: inline-block; width: .6em; height: .6em; border-radius: 50%; background: #777; margin-right: .35em; vertical-align: .05em; }
   .ok { background: #3ccf73; } .bad { background: #e5484d; } .wait { background: #f2b400; }
   #msg { color: #ffd166; font-size: .95rem; min-height: 1.3em; padding-top: 4px; }
@@ -79,6 +86,18 @@
     <div id="testBadge" hidden>TEST TIME · <span id="testNow"></span></div>
   </section>
 
+  <div id="info">
+    <div><span class="dot" id="btDot"></span>Device: <b id="btText">not connected</b></div>
+    <div>Device using: <b id="srcText">–</b></div>
+    <div>GPS module: <b id="modText">–</b></div>
+    <div>Last update: <b id="ageText">–</b></div>
+    <div class="wide">Device clock: <b id="clockText">–</b></div>
+    <div class="wide">GPS position: <b id="gpsPos">–</b></div>
+    <div class="wide">Calculated: <b id="calcPos">–</b> <span id="posDiff"></span></div>
+    <div class="wide"><span class="dot" id="gpsDot"></span>Phone GPS (street name, test time): <b id="gpsText">off</b></div>
+  </div>
+  <div id="msg" role="status"></div>
+
   <div id="start">
     <button class="primary" id="connect">Connect to School Zone device</button>
     <p>Keep this page open on screen while driving. Alerts are spoken, and play through the car speakers when the phone is connected to the car.</p>
@@ -89,24 +108,19 @@
     <button id="dim" aria-pressed="false">Dim</button>
     <button id="test">Test voice</button>
   </div>
-  <div id="timebar">
-    <label for="testTime">Test time</label>
-    <input type="datetime-local" id="testTime" step="60">
-    <button id="testClear">Real time</button>
-  </div>
-  <div id="simbar">
-    <button id="sim40">Simulate drive · 40 km/h</button>
-    <button id="sim55">Simulate speeding · 55 km/h</button>
-  </div>
-  <div id="info">
-    <div><span class="dot" id="btDot"></span>Device: <b id="btText">not connected</b></div>
-    <div><span class="dot" id="gpsDot"></span>Phone GPS: <b id="gpsText">off</b></div>
-    <div>Device using: <b id="srcText">–</b></div>
-    <div>GPS module: <b id="modText">–</b></div>
-    <div>Device clock: <b id="clockText">–</b></div>
-    <div>Last update: <b id="ageText">–</b></div>
-  </div>
-  <div id="msg" role="status"></div>
+
+  <section id="simulation" aria-labelledby="simTitle">
+    <h2 id="simTitle">Testing &amp; simulation</h2>
+    <div id="timebar">
+      <label for="testTime">Test time</label>
+      <input type="datetime-local" id="testTime" step="60">
+      <button id="testClear">Real time</button>
+    </div>
+    <div id="simbar">
+      <button id="sim40">Simulate drive · 40 km/h</button>
+      <button id="sim55">Simulate speeding · 55 km/h</button>
+    </div>
+  </section>
 
 <script>
 "use strict";
@@ -115,6 +129,8 @@ const SVC = "5c3a0001-8f1e-4b6e-9a51-2c7d3e1f0a01";
 const FIX_UUID = "5c3a0002-8f1e-4b6e-9a51-2c7d3e1f0a01";
 const STATUS_UUID = "5c3a0003-8f1e-4b6e-9a51-2c7d3e1f0a01";
 const NAME_UUID = "5c3a0004-8f1e-4b6e-9a51-2c7d3e1f0a01";
+const POS_UUID = "5c3a0005-8f1e-4b6e-9a51-2c7d3e1f0a01";   // GPS vs calculated position (newer firmware)
+const FAR_M = 25;   // GPS this far from the calculated position = suspicious (red)
 const NO_FIX = 0, IDLE = 1, APPROACH = 2, IN_ZONE = 3, OVERSPEED = 4;
 
 const $ = (id) => document.getElementById(id);
@@ -124,7 +140,7 @@ const store = {
 };
 
 // ---- state
-let device = null, fixChar = null, statusChar = null, nameChar = null;
+let device = null, fixChar = null, statusChar = null, nameChar = null, posChar = null;
 let connected = false, wantConnected = false, writing = false;
 let lastStatusMs = 0, nameSeq = -1, zoneName = "";
 let cur = { state: -1, limit: 0, dist: null, flags: 0 };
@@ -231,6 +247,11 @@ async function connectGatt() {
       nameChar = await svc.getCharacteristic(NAME_UUID);
       statusChar.addEventListener("characteristicvaluechanged", (ev) => onStatus(ev.target.value));
       await statusChar.startNotifications();
+      try {   // older firmware has no position characteristic
+        posChar = await svc.getCharacteristic(POS_UUID);
+        posChar.addEventListener("characteristicvaluechanged", (ev) => onPos(ev.target.value));
+        await posChar.startNotifications();
+      } catch { posChar = null; showPos(null); }
       connected = true; nameSeq = -1; msg("");
       $("btText").textContent = device.name || "connected"; setDot("btDot", "ok");
       say("Device connected.");
@@ -244,7 +265,7 @@ async function connectGatt() {
 }
 function onDisconnected() {
   if (!connected) return;
-  connected = false; fixChar = statusChar = nameChar = null;
+  connected = false; fixChar = statusChar = nameChar = posChar = null; showPos(null);
   clearInterval(overspeedTimer); overspeedTimer = null;
   setDot("btDot", "bad"); $("btText").textContent = "disconnected";
   say("Device disconnected.", true);
@@ -277,6 +298,30 @@ async function onStatus(dv) {
   $("srcText").textContent = s === NO_FIX ? "no fix yet" : (flags & 4 ? (sim ? "phone simulator" : "phone") : "GPS module");
   if (prev !== s && prev !== -1) announce(prev, s, limit);
   render();
+}
+
+// ---- device position: what the GPS says vs. what the device calculated
+const fmtPos = (lat, lon) => `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+function showPos(p) {
+  const g = $("gpsPos"), c = $("calcPos"), d = $("posDiff");
+  if (!p) { g.textContent = c.textContent = "–"; d.textContent = ""; g.className = d.className = ""; return; }
+  g.textContent = p.gps ? fmtPos(p.gps[0], p.gps[1]) : "no fix";
+  c.textContent = p.calc ? fmtPos(p.calc[0], p.calc[1]) + (p.dr ? " (estimated)" : "") : "–";
+  // How far apart: the device's own measure (latest fix vs. where it expected the car).
+  const far = p.rejected || (p.off != null && p.off >= FAR_M);
+  d.textContent = p.off == null || !p.gps ? "" :
+    p.rejected ? `· GPS jumped ${p.off >= 255 ? "255+" : p.off} m – ignored` : `· ${p.off >= 255 ? "255+" : p.off} m apart`;
+  g.className = d.className = far ? "far" : "";
+}
+function onPos(dv) {
+  if (dv.byteLength < 19 || dv.getUint8(0) !== 3) return;
+  const f = dv.getUint8(18), deg = (o) => dv.getInt32(o, true) / 1e7;
+  showPos({
+    calc: f & 1 ? [deg(1), deg(5)] : null,
+    gps: f & 2 ? [deg(9), deg(13)] : null,
+    off: f & 2 ? dv.getUint8(17) : null,
+    rejected: !!(f & 4), dr: !!(f & 8),
+  });
 }
 
 // ---- phone GPS -> device
@@ -490,6 +535,10 @@ if (demo) {
     const [st, lim, d] = seq[i++ % seq.length], prev = cur.state;
     cur = { state: st, limit: lim || cur.limit, dist: d, flags: 7 }; lastStatusMs = Date.now();
     phoneKmh = st === OVERSPEED ? 52 : 38;
+    // sample positions; every 3rd step the GPS "jumps" 85 m (shown red, ignored by the device)
+    const jump = i % 3 === 0, la = -33.72360 + i * 0.0001, lo = 151.21660;
+    showPos({ calc: [la, lo], gps: jump ? [la + 0.00076, lo] : [la + 0.00002, lo], off: jump ? 85 : 3,
+              rejected: jump, dr: jump });
     if (prev !== -1 && prev !== st) announce(prev, st, cur.limit);
     render();
   };
